@@ -36,6 +36,7 @@ export default function JobsManagementClient() {
   const [error, setError] = useState("");
   const [copiedToken, setCopiedToken] = useState<string | null>(null);
   const [jobDeleteConfirm, setJobDeleteConfirm] = useState<string | null>(null);
+  const [orgFilter, setOrgFilter] = useState<string>("all");
 
   // Job form states
   const [showJobModal, setShowJobModal] = useState(false);
@@ -181,9 +182,21 @@ export default function JobsManagementClient() {
     }
   };
 
-  // Check if any org is pending or approved
-  const hasPendingOrg = orgs.some((o) => o.status === "pending");
-  const hasApprovedOrg = orgs.some((o) => o.status === "active");
+  // Group orgs by status for concise summaries
+  const pendingOrgs = orgs.filter((o) => o.status === "pending");
+  const approvedOrgs = orgs.filter((o) => o.status === "active");
+  const hasPendingOrg = pendingOrgs.length > 0;
+  const hasApprovedOrg = approvedOrgs.length > 0;
+  const orgDisplayName = (o: Organisation) => o.tradingName || o.legalName;
+
+  // Filter jobs by selected organisation
+  const filteredJobs = orgFilter === "all" ? jobs : jobs.filter((j) => j.organisationId === orgFilter);
+
+  // Count jobs per organisation for dropdown labels
+  const jobCountPerOrg = orgs.reduce<Record<string, number>>((acc, org) => {
+    acc[org.id] = jobs.filter((j) => j.organisationId === org.id).length;
+    return acc;
+  }, {});
 
   return (
     <div className="max-w-4xl mx-auto">
@@ -206,34 +219,95 @@ export default function JobsManagementClient() {
         </div>
       </div>
 
-      {/* Pending Org Warning - Always show if pending */}
+      {/* Pending Orgs Warning - ONE banner with all pending org names */}
       {hasPendingOrg && (
         <div className="mb-6 rounded-xl border border-yellow-200 bg-yellow-50 dark:bg-yellow-900/20 p-5 flex items-start gap-3">
           <Icon icon="solar:info-circle-line-duotone" className="text-xl text-yellow-600 dark:text-yellow-400 flex-shrink-0 mt-0.5" />
-          <div>
-            <h4 className="font-semibold text-yellow-900 dark:text-yellow-100 mb-1">Awaiting Platform Admin Approval</h4>
-            <p className="text-sm text-yellow-800 dark:text-yellow-200">
-              Your organization is currently under review. Once approved by a platform administrator, you'll be able to publish jobs for candidates to apply.
+          <div className="min-w-0 flex-1">
+            <h4 className="font-semibold text-yellow-900 dark:text-yellow-100 mb-1">
+              {pendingOrgs.length === 1
+                ? "1 Organisation Awaiting Approval"
+                : `${pendingOrgs.length} Organisations Awaiting Approval`}
+            </h4>
+            <p className="text-sm text-yellow-800 dark:text-yellow-200 mb-2">
+              The following {pendingOrgs.length === 1 ? "organisation is" : "organisations are"} under platform admin review. You can only publish jobs once approved:
             </p>
+            <div className="flex flex-wrap gap-2">
+              {pendingOrgs.map((org) => (
+                <Link
+                  key={org.id}
+                  href={`/organisations/${org.id}`}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-yellow-100 dark:bg-yellow-900/40 border border-yellow-300 text-xs font-medium text-yellow-900 dark:text-yellow-100 hover:bg-yellow-200 dark:hover:bg-yellow-900/60 transition-colors"
+                >
+                  <Icon icon="solar:buildings-2-line-duotone" className="text-sm" />
+                  {orgDisplayName(org)}
+                </Link>
+              ))}
+            </div>
           </div>
         </div>
       )}
 
-      {/* Approved Org Success Banner */}
+      {/* Approved Orgs Success Banner - ONE banner with all active org names */}
       {hasApprovedOrg && (
         <div className="mb-6 rounded-xl border border-green-200 bg-green-50 dark:bg-green-900/20 p-5 flex items-start gap-3">
           <Icon icon="solar:check-circle-line-duotone" className="text-xl text-green-600 dark:text-green-400 flex-shrink-0 mt-0.5" />
-          <div>
-            <h4 className="font-semibold text-green-900 dark:text-green-100 mb-1">Organization Approved</h4>
-            <p className="text-sm text-green-800 dark:text-green-200">
-              Your organization is now active. You can now post jobs and start recruiting candidates.
+          <div className="min-w-0 flex-1">
+            <h4 className="font-semibold text-green-900 dark:text-green-100 mb-1">
+              {approvedOrgs.length === 1
+                ? "1 Organisation Active"
+                : `${approvedOrgs.length} Organisations Active`}
+            </h4>
+            <p className="text-sm text-green-800 dark:text-green-200 mb-2">
+              You can post and publish jobs for:
             </p>
+            <div className="flex flex-wrap gap-2">
+              {approvedOrgs.map((org) => (
+                <Link
+                  key={org.id}
+                  href={`/organisations/${org.id}`}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-green-100 dark:bg-green-900/40 border border-green-300 text-xs font-medium text-green-900 dark:text-green-100 hover:bg-green-200 dark:hover:bg-green-900/60 transition-colors"
+                >
+                  <Icon icon="solar:buildings-2-line-duotone" className="text-sm" />
+                  {orgDisplayName(org)}
+                </Link>
+              ))}
+            </div>
           </div>
         </div>
       )}
 
       {error && (
         <p className="mb-4 text-sm text-red-500 bg-red-50 border border-red-100 rounded-lg px-4 py-3">{error}</p>
+      )}
+
+      {/* Organisation Filter */}
+      {!loading && jobs.length > 0 && orgs.length > 1 && (
+        <div className="mb-4 flex items-center gap-3 flex-wrap">
+          <Label className="text-sm font-medium">Filter by Organisation:</Label>
+          <select
+            value={orgFilter}
+            onChange={(e) => setOrgFilter(e.target.value)}
+            className={`${selectClass} max-w-xs`}
+          >
+            <option value="all">All Organisations ({jobs.length})</option>
+            {orgs.map((org) => (
+              <option key={org.id} value={org.id}>
+                {org.tradingName || org.legalName} ({jobCountPerOrg[org.id] || 0})
+              </option>
+            ))}
+          </select>
+          {orgFilter !== "all" && (
+            <Button
+              variant="outline"
+              className="rounded-full px-4 py-1 text-xs h-auto"
+              onClick={() => setOrgFilter("all")}
+            >
+              <Icon icon="solar:close-circle-line-duotone" className="mr-1" />
+              Clear Filter
+            </Button>
+          )}
+        </div>
       )}
 
       {/* Content */}
@@ -247,6 +321,12 @@ export default function JobsManagementClient() {
           <p className="text-sm text-darklink font-medium">No job postings yet</p>
           <p className="text-xs text-darklink mt-1">Create your first job posting to start receiving applications.</p>
         </div>
+      ) : filteredJobs.length === 0 ? (
+        <div className="rounded-xl border border-ld bg-white dark:bg-darkgray p-12 text-center">
+          <Icon icon="solar:filter-line-duotone" className="text-4xl text-darklink mx-auto mb-3" />
+          <p className="text-sm text-darklink font-medium">No jobs match the selected filter</p>
+          <p className="text-xs text-darklink mt-1">Try selecting a different organisation or clear the filter.</p>
+        </div>
       ) : (
         <div className="rounded-xl border border-ld bg-white dark:bg-darkgray overflow-hidden">
           <div className="overflow-x-auto">
@@ -254,6 +334,7 @@ export default function JobsManagementClient() {
               <thead className="bg-gray-50 dark:bg-darkgray border-b border-ld">
                 <tr>
                   <th className="text-left px-5 py-3 font-medium text-darklink">Job Title</th>
+                  <th className="text-left px-5 py-3 font-medium text-darklink">Organisation</th>
                   <th className="text-left px-5 py-3 font-medium text-darklink">Type</th>
                   <th className="text-left px-5 py-3 font-medium text-darklink">Status</th>
                   <th className="text-left px-5 py-3 font-medium text-darklink">Applications</th>
@@ -262,7 +343,7 @@ export default function JobsManagementClient() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-ld">
-                {jobs.map((job) => (
+                {filteredJobs.map((job) => (
                   <tr key={job.id} className="hover:bg-gray-50 dark:hover:bg-darkgray/50">
                     <td className="px-5 py-3">
                       <p className="font-medium">{job.title}</p>
@@ -272,7 +353,28 @@ export default function JobsManagementClient() {
                           {job.location}
                         </p>
                       )}
-                      <p className="text-xs text-darklink mt-1">{job.organisation.tradingName || job.organisation.legalName}</p>
+                    </td>
+                    <td className="px-5 py-3">
+                      <div className="flex items-center gap-2">
+                        <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center flex-shrink-0">
+                          {job.organisation.logoUrl ? (
+                            <img src={job.organisation.logoUrl} alt="" className="w-7 h-7 rounded-md object-cover" />
+                          ) : (
+                            <Icon icon="solar:buildings-2-line-duotone" className="text-base text-primary" />
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <Link
+                            href={`/organisations/${job.organisationId}`}
+                            className="text-sm font-medium hover:text-primary hover:underline truncate block"
+                          >
+                            {job.organisation.tradingName || job.organisation.legalName}
+                          </Link>
+                          {job.organisation.tradingName && (
+                            <p className="text-xs text-darklink truncate">{job.organisation.legalName}</p>
+                          )}
+                        </div>
+                      </div>
                     </td>
                     <td className="px-5 py-3">
                       <div className="flex flex-col gap-1">

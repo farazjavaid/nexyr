@@ -8,6 +8,12 @@ import { RegisterDto } from './dto/register.dto';
 import { LoginDto } from './dto/login.dto';
 import { MailService } from '../lib/mail.service';
 
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PASSWORD_COMPLEXITY_REGEX = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/;
+// Self-signup always creates a candidate. Other roles (client, interviewer,
+// org_admin) are assigned via org invitation; platform_admin via env email.
+const SIGNUP_DEFAULT_ROLE = 'candidate';
+
 @Injectable()
 export class AuthService {
   constructor(
@@ -17,12 +23,55 @@ export class AuthService {
   ) {}
 
   async register(data: RegisterDto) {
-    const { email, password, name, role } = data;
+    if (!data || typeof data !== 'object') {
+      throw new BadRequestException('Invalid request body');
+    }
 
-    // Validate password
-    if (!password || password.length < 8) {
+    // ─── Email ───────────────────────────────────────────────────────────
+    if (!data.email || typeof data.email !== 'string' || !data.email.trim()) {
+      throw new BadRequestException('Email is required');
+    }
+    const email = data.email.trim().toLowerCase();
+    if (email.length > 254) {
+      throw new BadRequestException('Email must not exceed 254 characters');
+    }
+    if (!EMAIL_REGEX.test(email)) {
+      throw new BadRequestException('Email must be a valid email address');
+    }
+
+    // ─── Name ────────────────────────────────────────────────────────────
+    if (!data.name || typeof data.name !== 'string' || !data.name.trim()) {
+      throw new BadRequestException('Name is required');
+    }
+    const name = data.name.trim();
+    if (name.length < 2) {
+      throw new BadRequestException('Name must be at least 2 characters');
+    }
+    if (name.length > 100) {
+      throw new BadRequestException('Name must not exceed 100 characters');
+    }
+
+    // ─── Password ────────────────────────────────────────────────────────
+    const { password } = data;
+    if (!password || typeof password !== 'string') {
+      throw new BadRequestException('Password is required');
+    }
+    if (password.length < 8) {
       throw new BadRequestException('Password must be at least 8 characters');
     }
+    if (password.length > 72) {
+      throw new BadRequestException('Password must not exceed 72 characters');
+    }
+    if (!PASSWORD_COMPLEXITY_REGEX.test(password)) {
+      throw new BadRequestException(
+        'Password must include at least one uppercase letter, one lowercase letter, and one number',
+      );
+    }
+
+    // ─── Role (self-signup is always candidate — prevents privilege escalation) ──
+    // Any `role` sent in the body is ignored. Elevated roles come only via
+    // org invites, interviewer approvals, or the platform admin email env var.
+    const assignedRole = SIGNUP_DEFAULT_ROLE;
 
     // Check if user already exists
     const existingUser = await this.prisma.user.findUnique({
@@ -38,7 +87,6 @@ export class AuthService {
 
     // Determine roles to assign
     const rolesToCreate = [];
-    const assignedRole = role || 'candidate';
 
     // If email matches platform admin email, also add platform_admin role
     if (email.toLowerCase() === (process.env.PLATFORM_ADMIN_EMAIL || '').toLowerCase()) {

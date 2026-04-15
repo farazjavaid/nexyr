@@ -69,13 +69,29 @@ export default function OrgDetailClient() {
 
   const handleInvite = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inviteEmail.trim()) return;
-    setInviting(true);
     setError("");
     setSuccess("");
+    const email = inviteEmail.trim().toLowerCase();
+    if (!email) {
+      setError("Email is required");
+      return;
+    }
+    if (email.length > 254) {
+      setError("Email must not exceed 254 characters");
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      setError("Please enter a valid email address");
+      return;
+    }
+    if (!["client", "interviewer"].includes(inviteRole)) {
+      setError("Please select a valid role");
+      return;
+    }
+    setInviting(true);
     try {
-      await organisationsApi.invite(orgId, { email: inviteEmail.trim(), role: inviteRole });
-      setSuccess(`Invitation sent to ${inviteEmail.trim()}`);
+      await organisationsApi.invite(orgId, { email, role: inviteRole });
+      setSuccess(`Invitation sent to ${email}`);
       setInviteEmail("");
       loadInvites();
     } catch (err: unknown) {

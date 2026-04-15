@@ -95,7 +95,12 @@ export default function CreateOrgClient() {
             <div>
               <Label className="mb-2 block">Legal Name <span className="text-red-500">*</span></Label>
               <Input
-                {...register("legalName", { required: "Legal name is required" })}
+                {...register("legalName", {
+                  required: "Legal name is required",
+                  minLength: { value: 2, message: "Legal name must be at least 2 characters" },
+                  maxLength: { value: 100, message: "Legal name must not exceed 100 characters" },
+                  validate: (v) => v.trim().length >= 2 || "Legal name cannot be empty or whitespace",
+                })}
                 className={`form-control ${errors.legalName ? "border-red-400" : ""}`}
                 placeholder="Acme Pty Ltd"
               />
@@ -103,23 +108,49 @@ export default function CreateOrgClient() {
             </div>
             <div>
               <Label className="mb-2 block">Trading Name</Label>
-              <Input {...register("tradingName")} className="form-control" placeholder="Acme" />
+              <Input
+                {...register("tradingName", {
+                  maxLength: { value: 100, message: "Trading name must not exceed 100 characters" },
+                })}
+                className={`form-control ${errors.tradingName ? "border-red-400" : ""}`}
+                placeholder="Acme"
+              />
+              {errors.tradingName && <p className="text-red-500 text-xs mt-1">{errors.tradingName.message}</p>}
             </div>
             <div>
               <Label className="mb-2 block">Organisation Type <span className="text-red-500">*</span></Label>
-              <select {...register("organisationType")} className={selectClass}>
+              <select
+                {...register("organisationType", { required: "Organisation type is required" })}
+                className={`${selectClass} ${errors.organisationType ? "border-red-400" : ""}`}
+              >
                 {ORG_TYPES.map((t) => (
                   <option key={t.value} value={t.value}>{t.label}</option>
                 ))}
               </select>
+              {errors.organisationType && <p className="text-red-500 text-xs mt-1">{errors.organisationType.message}</p>}
             </div>
             <div>
               <Label className="mb-2 block">Industry</Label>
-              <Input {...register("industry")} className="form-control" placeholder="e.g. Technology, Healthcare" />
+              <Input
+                {...register("industry", {
+                  maxLength: { value: 100, message: "Industry must not exceed 100 characters" },
+                })}
+                className={`form-control ${errors.industry ? "border-red-400" : ""}`}
+                placeholder="e.g. Technology, Healthcare"
+              />
+              {errors.industry && <p className="text-red-500 text-xs mt-1">{errors.industry.message}</p>}
             </div>
             <div>
               <Label className="mb-2 block">Country Code</Label>
-              <Input {...register("countryCode")} className="form-control" placeholder="AU" maxLength={2} />
+              <Input
+                {...register("countryCode", {
+                  pattern: { value: /^[A-Za-z]{2}$/, message: "Must be a 2-letter code (e.g. PK, US)" },
+                })}
+                className={`form-control ${errors.countryCode ? "border-red-400" : ""}`}
+                placeholder="AU"
+                maxLength={2}
+              />
+              {errors.countryCode && <p className="text-red-500 text-xs mt-1">{errors.countryCode.message}</p>}
             </div>
             <div>
               <Label className="mb-2 block">Employee Range</Label>
@@ -140,16 +171,29 @@ export default function CreateOrgClient() {
             </div>
             <div>
               <Label className="mb-2 block">Website</Label>
-              <Input {...register("website")} className="form-control" placeholder="https://acme.com" />
+              <Input
+                {...register("website", {
+                  pattern: {
+                    value: /^https?:\/\/[^\s]+\.[^\s]+$/i,
+                    message: "Must be a valid URL (e.g. https://example.com)",
+                  },
+                })}
+                className={`form-control ${errors.website ? "border-red-400" : ""}`}
+                placeholder="https://acme.com"
+              />
+              {errors.website && <p className="text-red-500 text-xs mt-1">{errors.website.message}</p>}
             </div>
             <div className="sm:col-span-2">
               <Label className="mb-2 block">Description</Label>
               <textarea
-                {...register("description")}
+                {...register("description", {
+                  maxLength: { value: 2000, message: "Description must not exceed 2000 characters" },
+                })}
                 rows={3}
-                className="form-control w-full border rounded-lg px-3 py-2 text-sm bg-white dark:bg-darkgray border-border resize-none"
+                className={`form-control w-full border rounded-lg px-3 py-2 text-sm bg-white dark:bg-darkgray border-border resize-none ${errors.description ? "border-red-400" : ""}`}
                 placeholder="Brief description of your organisation..."
               />
+              {errors.description && <p className="text-red-500 text-xs mt-1">{errors.description.message}</p>}
             </div>
           </div>
         </div>

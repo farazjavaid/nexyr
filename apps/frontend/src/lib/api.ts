@@ -15,7 +15,11 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   });
   if (res.status === 204) return null as T;
   const data = await res.json();
-  if (!res.ok) throw new Error(data.message || data.error?.message || 'Something went wrong');
+  if (!res.ok) {
+    const errorMsg = data.message || data.error?.message || data.error || JSON.stringify(data) || 'Something went wrong';
+    console.error(`❌ API Error (${res.status}):`, errorMsg);
+    throw new Error(errorMsg);
+  }
   return data;
 }
 
@@ -168,6 +172,7 @@ export interface MyOrganisation {
   organisationType: string;
   industry: string | null;
   logoUrl: string | null;
+  status: string;
   myRole: string;
   myStatus: string;
   createdAt: string;

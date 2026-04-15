@@ -1,7 +1,14 @@
-import { Injectable, BadRequestException, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { Injectable, BadRequestException, NotFoundException, ForbiddenException, ConflictException } from '@nestjs/common';
 import { PrismaService } from '../db/prisma.service';
 import { MailService } from '../lib/mail.service';
 import { CreateOrgDto } from './dto/create-org.dto';
+
+const ALLOWED_ORG_TYPES = ['company', 'startup', 'enterprise', 'ngo', 'government', 'other'];
+const ALLOWED_EMPLOYEE_RANGES = ['1-10', '11-50', '51-200', '201-500', '501-1000', '1000+'];
+const URL_REGEX = /^https?:\/\/[^\s]+\.[^\s]+$/i;
+const COUNTRY_CODE_REGEX = /^[A-Za-z]{2}$/;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const ALLOWED_INVITE_ROLES = ['client', 'interviewer'];
 
 @Injectable()
 export class OrganisationsService {
@@ -10,20 +17,105 @@ export class OrganisationsService {
     private mail: MailService,
   ) {}
 
+  private validateCreateOrgInput(data: CreateOrgDto) {
+    // ─── Required: legalName ─────────────────────────────────────────────
+    if (!data.legalName || typeof data.legalName !== 'string' || !data.legalName.trim()) {
+      throw new BadRequestException('Legal name is required');
+    }
+    const legalName = data.legalName.trim();
+    if (legalName.length < 2) {
+      throw new BadRequestException('Legal name must be at least 2 characters');
+    }
+    if (legalName.length > 100) {
+      throw new BadRequestException('Legal name must not exceed 100 characters');
+    }
+
+    // ─── Required: organisationType ──────────────────────────────────────
+    if (!data.organisationType || typeof data.organisationType !== 'string') {
+      throw new BadRequestException('Organisation type is required');
+    }
+    if (!ALLOWED_ORG_TYPES.includes(data.organisationType)) {
+      throw new BadRequestException(
+        `Organisation type must be one of: ${ALLOWED_ORG_TYPES.join(', ')}`,
+      );
+    }
+
+    // ─── Optional: tradingName ───────────────────────────────────────────
+    if (data.tradingName !== undefined && data.tradingName !== null && data.tradingName !== '') {
+      if (typeof data.tradingName !== 'string') {
+        throw new BadRequestException('Trading name must be a string');
+      }
+      if (data.tradingName.trim().length > 100) {
+        throw new BadRequestException('Trading name must not exceed 100 characters');
+      }
+    }
+
+    // ─── Optional: industry ──────────────────────────────────────────────
+    if (data.industry && data.industry.length > 100) {
+      throw new BadRequestException('Industry must not exceed 100 characters');
+    }
+
+    // ─── Optional: employeeRange ─────────────────────────────────────────
+    if (data.employeeRange && !ALLOWED_EMPLOYEE_RANGES.includes(data.employeeRange)) {
+      throw new BadRequestException(
+        `Employee range must be one of: ${ALLOWED_EMPLOYEE_RANGES.join(', ')}`,
+      );
+    }
+
+    // ─── Optional: countryCode (ISO 3166-1 alpha-2) ──────────────────────
+    if (data.countryCode && !COUNTRY_CODE_REGEX.test(data.countryCode)) {
+      throw new BadRequestException('Country code must be a 2-letter code (e.g. PK, US)');
+    }
+
+    // ─── Optional: website ───────────────────────────────────────────────
+    if (data.website && !URL_REGEX.test(data.website.trim())) {
+      throw new BadRequestException('Website must be a valid URL (e.g. https://example.com)');
+    }
+
+    // ─── Optional: description ───────────────────────────────────────────
+    if (data.description && data.description.length > 2000) {
+      throw new BadRequestException('Description must not exceed 2000 characters');
+    }
+
+    // ─── Optional: logoUrl ───────────────────────────────────────────────
+    if (data.logoUrl && !URL_REGEX.test(data.logoUrl.trim())) {
+      throw new BadRequestException('Logo URL must be a valid URL');
+    }
+  }
+
   async createOrganisation(userId: string, data: CreateOrgDto) {
+    // ─── Validate input ──────────────────────────────────────────────────
+    this.validateCreateOrgInput(data);
+
+    const legalName = data.legalName.trim();
+    const tradingName = data.tradingName?.trim() || null;
+
+    // ─── Duplicate check: same legalName (case-insensitive, not deleted) ─
+    const existing = await this.prisma.organisation.findFirst({
+      where: {
+        legalName: { equals: legalName, mode: 'insensitive' },
+        deletedAt: null,
+      },
+    });
+    if (existing) {
+      throw new ConflictException(
+        `An organisation with the name "${legalName}" already exists`,
+      );
+    }
+
     // Create organisation with pending status
     const org = await this.prisma.organisation.create({
       data: {
-        legalName: data.legalName,
-        tradingName: data.tradingName,
+        legalName,
+        tradingName,
         organisationType: data.organisationType,
-        industry: data.industry,
-        countryCode: data.countryCode,
-        timezone: data.timezone || 'UTC',
-        website: data.website,
-        description: data.description,
-        employeeRange: data.employeeRange,
-        logoUrl: data.logoUrl,
+        industry: data.industry?.trim() || null,
+        countryCode: data.countryCode?.toUpperCase() || null,
+        timezone: data.timezone?.trim() || 'UTC',
+        website: data.website?.trim() || null,
+        description: data.description?.trim() || null,
+        employeeRange: data.employeeRange || null,
+        logoUrl: data.logoUrl?.trim() || null,
         status: 'pending',
         creatorId: userId,
         members: {
@@ -106,6 +198,7 @@ export class OrganisationsService {
       organisationType: org.organisationType,
       industry: org.industry,
       logoUrl: org.logoUrl,
+      status: org.status,
       myRole: org.members[0]?.role || 'member',
       myStatus: org.members[0]?.status || 'active',
       createdAt: org.createdAt,
@@ -178,7 +271,55 @@ export class OrganisationsService {
     });
 
     if (!member || member.role !== 'admin') {
-      throw new BadRequestException('Only organisation admins can update the organisation');
+      throw new ForbiddenException('Only organisation admins can update the organisation');
+    }
+
+    // ─── Validate provided fields (only run checks on what's sent) ───────
+    if (data.legalName !== undefined) {
+      if (!data.legalName || !data.legalName.trim()) {
+        throw new BadRequestException('Legal name cannot be empty');
+      }
+      const trimmed = data.legalName.trim();
+      if (trimmed.length < 2) throw new BadRequestException('Legal name must be at least 2 characters');
+      if (trimmed.length > 100) throw new BadRequestException('Legal name must not exceed 100 characters');
+
+      // Duplicate check excluding self
+      const existing = await this.prisma.organisation.findFirst({
+        where: {
+          legalName: { equals: trimmed, mode: 'insensitive' },
+          deletedAt: null,
+          NOT: { id: orgId },
+        },
+      });
+      if (existing) {
+        throw new ConflictException(`An organisation with the name "${trimmed}" already exists`);
+      }
+      data.legalName = trimmed;
+    }
+
+    if (data.organisationType !== undefined && !ALLOWED_ORG_TYPES.includes(data.organisationType)) {
+      throw new BadRequestException(`Organisation type must be one of: ${ALLOWED_ORG_TYPES.join(', ')}`);
+    }
+    if (data.employeeRange !== undefined && data.employeeRange !== null && data.employeeRange !== '' && !ALLOWED_EMPLOYEE_RANGES.includes(data.employeeRange)) {
+      throw new BadRequestException(`Employee range must be one of: ${ALLOWED_EMPLOYEE_RANGES.join(', ')}`);
+    }
+    if (data.countryCode !== undefined && data.countryCode !== null && data.countryCode !== '' && !COUNTRY_CODE_REGEX.test(data.countryCode)) {
+      throw new BadRequestException('Country code must be a 2-letter code (e.g. PK, US)');
+    }
+    if (data.website !== undefined && data.website !== null && data.website !== '' && !URL_REGEX.test(data.website.trim())) {
+      throw new BadRequestException('Website must be a valid URL (e.g. https://example.com)');
+    }
+    if (data.logoUrl !== undefined && data.logoUrl !== null && data.logoUrl !== '' && !URL_REGEX.test(data.logoUrl.trim())) {
+      throw new BadRequestException('Logo URL must be a valid URL');
+    }
+    if (data.description !== undefined && data.description !== null && data.description.length > 2000) {
+      throw new BadRequestException('Description must not exceed 2000 characters');
+    }
+    if (data.tradingName !== undefined && data.tradingName !== null && data.tradingName.length > 100) {
+      throw new BadRequestException('Trading name must not exceed 100 characters');
+    }
+    if (data.countryCode) {
+      data.countryCode = data.countryCode.toUpperCase();
     }
 
     const org = await this.prisma.organisation.update({
@@ -438,6 +579,29 @@ export class OrganisationsService {
   }
 
   async invite(orgId: string, userId: string, body: { email: string; role: string }) {
+    // ─── Validate input ──────────────────────────────────────────────────
+    if (!body || typeof body !== 'object') {
+      throw new BadRequestException('Invalid request body');
+    }
+    if (!body.email || typeof body.email !== 'string' || !body.email.trim()) {
+      throw new BadRequestException('Email is required');
+    }
+    const email = body.email.trim().toLowerCase();
+    if (email.length > 254) {
+      throw new BadRequestException('Email must not exceed 254 characters');
+    }
+    if (!EMAIL_REGEX.test(email)) {
+      throw new BadRequestException('Email must be a valid email address');
+    }
+    if (!body.role || typeof body.role !== 'string') {
+      throw new BadRequestException('Role is required');
+    }
+    if (!ALLOWED_INVITE_ROLES.includes(body.role)) {
+      throw new BadRequestException(
+        `Role must be one of: ${ALLOWED_INVITE_ROLES.join(', ')}`,
+      );
+    }
+
     // Check org exists and is active
     const org = await this.prisma.organisation.findUnique({
       where: { id: orgId },
@@ -459,34 +623,50 @@ export class OrganisationsService {
           userId: userId,
         },
       },
+      include: { user: { select: { email: true } } },
     });
 
     if (!member || member.role !== 'admin') {
-      throw new BadRequestException('Only organisation admins can invite members');
+      throw new ForbiddenException('Only organisation admins can invite members');
     }
 
-    // Check if email already a member
-    const existing = await this.prisma.organisationMember.findUnique({
-      where: {
-        organisationId_userId: {
-          organisationId: orgId,
-          userId: userId, // This will be the email's user ID if exists
-        },
-      },
+    // Block self-invite
+    if (member.user?.email?.toLowerCase() === email) {
+      throw new BadRequestException('You cannot invite yourself');
+    }
+
+    // Check if the invitee is already a member of this org
+    const existingUser = await this.prisma.user.findUnique({
+      where: { email },
+      select: { id: true },
     });
+
+    if (existingUser) {
+      const existingMember = await this.prisma.organisationMember.findUnique({
+        where: {
+          organisationId_userId: {
+            organisationId: orgId,
+            userId: existingUser.id,
+          },
+        },
+      });
+      if (existingMember) {
+        throw new ConflictException('This user is already a member of the organisation');
+      }
+    }
 
     // Check for pending invite
     const pendingInvite = await this.prisma.organisationInvite.findFirst({
       where: {
         organisationId: orgId,
-        email: body.email.toLowerCase(),
+        email: email,
         status: 'pending',
         expiresAt: { gt: new Date() },
       },
     });
 
     if (pendingInvite) {
-      throw new BadRequestException('An active invite already exists for this email');
+      throw new ConflictException('An active invite already exists for this email');
     }
 
     // Generate token
@@ -498,7 +678,7 @@ export class OrganisationsService {
     const invite = await this.prisma.organisationInvite.create({
       data: {
         organisationId: orgId,
-        email: body.email.toLowerCase(),
+        email: email,
         role: body.role,
         token: token,
         expiresAt: expiresAt,
@@ -510,7 +690,7 @@ export class OrganisationsService {
 
     try {
       await this.mail.sendMail({
-        to: body.email,
+        to: email,
         subject: `You're invited to ${org.legalName}`,
         html: `
           <h2>You're invited to join ${org.legalName}</h2>

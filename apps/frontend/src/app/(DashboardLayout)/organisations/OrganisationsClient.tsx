@@ -16,6 +16,13 @@ const ORG_TYPE_LABELS: Record<string, string> = {
   other: "Other",
 };
 
+const STATUS_STYLES: Record<string, { label: string; className: string; icon: string }> = {
+  active: { label: "Approved", className: "bg-green-50 text-green-700 border-green-200", icon: "solar:check-circle-bold" },
+  pending: { label: "Pending Approval", className: "bg-yellow-50 text-yellow-700 border-yellow-200", icon: "solar:clock-circle-bold" },
+  rejected: { label: "Rejected", className: "bg-red-50 text-red-700 border-red-200", icon: "solar:close-circle-bold" },
+  suspended: { label: "Suspended", className: "bg-gray-100 text-gray-700 border-gray-200", icon: "solar:pause-circle-bold" },
+};
+
 export default function OrganisationsClient() {
   const [orgs, setOrgs] = useState<MyOrganisation[]>([]);
   const [loading, setLoading] = useState(true);
@@ -97,6 +104,15 @@ export default function OrganisationsClient() {
                     </div>
                   </div>
                   <div className="flex items-center gap-2 flex-shrink-0">
+                    {(() => {
+                      const s = STATUS_STYLES[org.status] ?? { label: org.status, className: "bg-gray-100 text-gray-700 border-gray-200", icon: "solar:info-circle-bold" };
+                      return (
+                        <span className={`inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded-full border ${s.className}`}>
+                          <Icon icon={s.icon} className="text-sm" />
+                          {s.label}
+                        </span>
+                      );
+                    })()}
                     <Badge variant={org.myRole === "admin" ? "default" : "secondary"} className="capitalize">
                       {org.myRole}
                     </Badge>
